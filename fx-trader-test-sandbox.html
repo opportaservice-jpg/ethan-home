@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FX TRADER — Test paiement Sandbox</title>
+  <style>
+    :root{color-scheme:dark;--bg:#071426;--panel:#10243d;--line:#24415f;--cyan:#31d5e8;--muted:#a9bbce;--white:#f5f9ff;--red:#ff7777;--green:#5de0a1}
+    *{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#06101e,#0b1d34 60%,#071426);font-family:Arial,sans-serif;color:var(--white);min-height:100vh;padding:22px 14px}
+    .wrap{max-width:520px;margin:0 auto}.brand{font-size:13px;letter-spacing:3px;color:var(--cyan);font-weight:800;text-align:center;margin:12px 0}
+    h1{text-align:center;font-size:26px;margin:8px 0}.sub{text-align:center;color:var(--muted);font-size:14px;line-height:1.5;margin:0 0 22px}
+    .card{background:rgba(16,36,61,.96);border:1px solid var(--line);border-radius:18px;padding:20px;margin:14px 0;box-shadow:0 12px 32px #0003}
+    .price{font-size:32px;font-weight:800;color:var(--cyan);text-align:center;margin:6px 0}.hint{text-align:center;color:var(--muted);font-size:12px}
+    label{display:block;font-size:13px;color:#d5e2f0;margin:14px 0 7px}
+    input{width:100%;padding:14px;border-radius:11px;border:1px solid #355472;background:#07182b;color:white;font-size:16px;outline:none}
+    input:focus{border-color:var(--cyan)}button{width:100%;padding:15px;border:0;border-radius:11px;background:var(--cyan);color:#062034;font-size:15px;font-weight:800;margin-top:16px;cursor:pointer}
+    button:disabled{opacity:.5;cursor:wait}.secondary{background:#203d5b;color:white}.status{padding:12px;border-radius:10px;background:#091a2d;color:var(--muted);font-size:13px;line-height:1.5;white-space:pre-wrap;margin-top:14px}
+    .ok{color:var(--green)}.bad{color:var(--red)}.small{font-size:11px;color:var(--muted);line-height:1.5;text-align:center;margin:16px 5px}
+    .hidden{display:none}
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="brand">FX TRADER</div>
+    <h1>Test de paiement</h1>
+    <p class="sub">Formation pratique · 13 &amp; 14 février 2027</p>
+
+    <section class="card">
+      <div class="hint">Frais de participation</div>
+      <div class="price">25 000 FCFA</div>
+      <div class="hint">Paiement hébergé par SasPay</div>
+    </section>
+
+    <section class="card" id="loginCard">
+      <h2 style="font-size:18px;margin:0">Connexion du participant</h2>
+      <p class="hint" style="text-align:left">Connecte-toi avec le numéro et le mot de passe de ton compte FX TRADER.</p>
+      <label for="phone">Numéro de téléphone avec indicatif</label>
+      <input id="phone" type="tel" autocomplete="tel" placeholder="Ex. 70123456 ou +2250700000000">
+      <label for="password">Mot de passe</label>
+      <input id="password" type="password" autocomplete="current-password" placeholder="Mot de passe du compte">
+      <button id="loginBtn">Se connecter</button>
+      <div class="status" id="loginStatus" role="status">Aucune session de test active.</div>
+    </section>
+
+    <section class="card hidden" id="payCard">
+      <h2 style="font-size:18px;margin:0">Lancer le paiement</h2>
+      <p id="participant" class="hint" style="text-align:left"></p>
+      <button id="payBtn">Payer 25 000 FCFA avec SasPay</button>
+      <button id="verifyBtn" class="secondary">Vérifier le paiement</button>
+      <button id="logoutBtn" class="secondary">Changer de compte</button>
+      <div class="status" id="paymentStatus" role="status">Connecté. Tu peux lancer le paiement.</div>
+    </section>
+
+    <p class="small">Page de test uniquement. Le résultat final est confirmé par le serveur et le webhook, pas par le simple retour du navigateur.</p>
+  </main>
+
+<script>
+(() => {
+  "use strict";
+  const SUPABASE_URL = "https://edhfmgyqqrbgstmjvmlf.supabase.co";
+  const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVkaGZtZ3lxcXJiZ3N0bWp2bWxmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU1NDc2MzcsImV4cCI6MjExMTEyMzYzN30.LSJKQLnIaQZ73qB80W1-l_dJvn36cyjOioT2sTpeju4";
+  const AUTH_URL = SUPABASE_URL + "/functions/v1/fx-trader-auth";
+  const PAY_URL = SUPABASE_URL + "/functions/v1/fx-pay";
+  const TOKEN_KEY = "fxtrader_sandbox_test_token";
+  const $ = id => document.getElementById(id);
+  let token = localStorage.getItem(TOKEN_KEY) || "";
+
+  function showStatus(id, message, kind="") {
+    const el = $(id);
+    el.textContent = message;
+    el.className = "status " + kind;
+  }
+  async function post(url, body, bearer) {
+    const headers = {"Content-Type":"application/json","apikey":SUPABASE_ANON_KEY};
+    headers.Authorization = "Bearer " + (bearer || SUPABASE_ANON_KEY);
+    const response = await fetch(url,{method:"POST",headers,body:JSON.stringify(body)});
+    const data = await response.json().catch(()=>({}));
+    if (!response.ok) throw new Error(data.message || data.error || ("Erreur HTTP " + response.status));
+    return data;
+  }
+  function setLoggedIn(participant) {
+    $("loginCard").classList.add("hidden");
+    $("payCard").classList.remove("hidden");
+    const fullName = [participant?.first_name,participant?.last_name].filter(Boolean).join(" ");
+    $("participant").textContent = fullName ? "Connecté : " + fullName : "Compte FX TRADER connecté.";
+  }
+  function setLoggedOut() {
+    token = "";
+    localStorage.removeItem(TOKEN_KEY);
+    $("loginCard").classList.remove("hidden");
+    $("payCard").classList.add("hidden");
+  }
+  async function verifyPayment() {
+    if (!token) return;
+    $("verifyBtn").disabled = true;
+    showStatus("paymentStatus","Vérification auprès de SasPay…");
+    try {
+      const result = await post(PAY_URL,{action:"verify",token},token);
+      if (result.paid === true) {
+        showStatus("paymentStatus","PAIEMENT CONFIRMÉ : le serveur a validé le paiement.", "ok");
+      } else {
+        showStatus("paymentStatus","Paiement pas encore confirmé. Si tu viens de payer, attends quelques secondes puis vérifie à nouveau.");
+      }
+    } catch (e) {
+      showStatus("paymentStatus","Vérification impossible : " + e.message,"bad");
+    } finally {
+      $("verifyBtn").disabled = false;
+    }
+  }
+
+  $("loginBtn").addEventListener("click",async()=>{
+    const phone=$("phone").value.trim(), password=$("password").value;
+    if(!phone || !password){showStatus("loginStatus","Saisis ton numéro et ton mot de passe.","bad");return;}
+    $("loginBtn").disabled=true;
+    showStatus("loginStatus","Connexion en cours…");
+    try{
+      const result=await post(AUTH_URL,{action:"login",phone_number:phone,password});
+      if(!result.ok || !result.session?.token) throw new Error(result.message || "Connexion refusée.");
+      token=result.session.token;
+      localStorage.setItem(TOKEN_KEY,token);
+      setLoggedIn(result.participant);
+      showStatus("paymentStatus","Connexion réussie. Tu peux lancer le test de paiement.","ok");
+      if(new URLSearchParams(location.search).get("retour")==="1") await verifyPayment();
+    }catch(e){showStatus("loginStatus",e.message,"bad");}
+    finally{$("loginBtn").disabled=false;}
+  });
+
+  $("payBtn").addEventListener("click",async()=>{
+    if(!token){setLoggedOut();return;}
+    $("payBtn").disabled=true;
+    showStatus("paymentStatus","Création de la session de paiement SasPay…");
+    try{
+      const returnUrl=new URL(location.href);
+      returnUrl.searchParams.set("retour","1");
+      const result=await post(PAY_URL,{action:"create",token,return_url:returnUrl.toString()},token);
+      if(!result.checkout_url) throw new Error("SasPay n'a pas retourné de lien de paiement.");
+      showStatus("paymentStatus","Session créée. Redirection vers SasPay…");
+      location.href=result.checkout_url;
+    }catch(e){showStatus("paymentStatus","Impossible de lancer le paiement : "+e.message,"bad");}
+    finally{$("payBtn").disabled=false;}
+  });
+  $("verifyBtn").addEventListener("click",verifyPayment);
+  $("logoutBtn").addEventListener("click",()=>{setLoggedOut();showStatus("loginStatus","Déconnecté de cette page de test.");});
+
+  if(token){
+    setLoggedIn({});
+    if(new URLSearchParams(location.search).get("retour")==="1"){
+      history.replaceState({},document.title,location.pathname);
+      verifyPayment();
+    }
+  } else if(new URLSearchParams(location.search).get("retour")==="1"){
+    showStatus("loginStatus","Retour de SasPay détecté. Connecte-toi avec le même compte pour vérifier le paiement.");
+  }
+})();
+</script>
+</body>
+</html>
